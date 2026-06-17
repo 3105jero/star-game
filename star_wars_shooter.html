@@ -1,0 +1,707 @@
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #000; }
+#gameContainer {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #000;
+  font-family: var(--font-mono, monospace);
+  padding: 12px 0 16px;
+}
+#hud {
+  display: flex;
+  justify-content: space-between;
+  width: 500px;
+  max-width: 96%;
+  color: #4af;
+  font-size: 13px;
+  margin-bottom: 6px;
+  letter-spacing: 0.05em;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+@media (max-width: 380px) {
+  #hud { font-size: 11px; }
+}
+#canvas {
+  border: 1px solid #4af3;
+  display: block;
+  cursor: none;
+}
+#overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  color: #FFE81F;
+  pointer-events: none;
+}
+#overlay h2 { font-size: 22px; margin-bottom: 8px; letter-spacing: 0.1em; }
+#overlay p { font-size: 13px; color: #4af; }
+#startBtn {
+  margin-top: 14px;
+  padding: 8px 24px;
+  background: transparent;
+  border: 1px solid #FFE81F;
+  color: #FFE81F;
+  font-family: var(--font-mono, monospace);
+  font-size: 14px;
+  cursor: pointer;
+  letter-spacing: 0.08em;
+  pointer-events: all;
+}
+#startBtn:hover { background: #FFE81F22; }
+#livesRow { display: flex; gap: 4px; align-items: center; }
+#shipSelect { pointer-events: all; }
+#shipCards {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.shipCard {
+  border: 1px solid #4af6;
+  padding: 10px 12px;
+  width: 130px;
+  cursor: pointer;
+  background: #0008;
+  transition: all 0.15s;
+}
+.shipCard:hover, .shipCard.selected {
+  border-color: #FFE81F;
+  background: #FFE81F11;
+}
+.shipCard canvas { display: block; margin: 0 auto 6px; }
+.shipCard .shipName { color: #FFE81F; font-size: 12px; letter-spacing: 0.05em; margin-bottom: 6px; }
+.shipCard .statRow { color: #4af; font-size: 10px; display: flex; justify-content: space-between; margin-top: 2px; }
+.shipCard .statBarBg { background: #223; height: 4px; width: 50px; }
+.shipCard .statBar { background: #4af; height: 4px; }
+
+#canvas { width: 100%; max-width: 500px; height: auto; touch-action: none; }
+#gameContainer { touch-action: none; }
+
+#touchControls {
+  display: none;
+  width: 100%;
+  max-width: 500px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  padding: 0 8px;
+  user-select: none;
+}
+#touchControls .moveBtns { display: flex; gap: 10px; }
+.touchBtn {
+  width: 64px;
+  height: 64px;
+  border: 2px solid #4af;
+  border-radius: 12px;
+  background: #0a1a2a;
+  color: #4af;
+  font-size: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touchBtn:active, .touchBtn.active { background: #4af33; border-color: #FFE81F; color: #FFE81F; }
+#fireBtn {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 2px solid #FFE81F;
+  background: #2a1a0a;
+  color: #FFE81F;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+#fireBtn:active, #fireBtn.active { background: #FFE81F33; }
+
+@media (pointer: coarse), (max-width: 640px) {
+  #touchControls { display: flex; }
+}
+</style>
+
+<div id="gameContainer">
+  <div id="hud">
+    <span>SCORE: <span id="scoreVal">0</span></span>
+    <span id="livesRow">LIVES: ❤️❤️❤️</span>
+    <span>WAVE: <span id="waveVal">1</span></span>
+    <span id="pauseBtn" onclick="togglePause()" style="cursor:pointer;border:1px solid #4af;padding:1px 8px;">⏸</span>
+  </div>
+  <canvas id="canvas" width="500" height="420"></canvas>
+  <div id="touchControls">
+    <div class="moveBtns">
+      <div class="touchBtn" id="btnLeft">◀</div>
+      <div class="touchBtn" id="btnRight">▶</div>
+    </div>
+    <div class="touchBtn" id="fireBtn">FUEGO</div>
+  </div>
+  <div id="overlay">
+    <div id="shipSelect">
+      <h2>✦ STAR WARS ✦</h2>
+      <p>Flechas ← → para mover · Espacio para disparar</p>
+      <div id="shipCards"></div>
+      <button id="startBtn" onclick="startGame()" style="margin-top:16px">[ INICIAR ]</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SHIPS = {
+  xwing: {
+    name: 'X-WING', speed: 5, cooldown: 12, lives: 3,
+    speedPct: 60, firePct: 60, lifePct: 50,
+    draw: drawXWing
+  },
+  falcon: {
+    name: 'MILLENNIUM FALCON', speed: 3.5, cooldown: 14, lives: 4,
+    speedPct: 35, firePct: 45, lifePct: 90,
+    draw: drawFalcon
+  },
+  tie: {
+    name: 'TIE REBELDE', speed: 6.5, cooldown: 8, lives: 2,
+    speedPct: 95, firePct: 95, lifePct: 25,
+    draw: drawTieRebelIcon
+  }
+};
+let selectedShip = 'xwing';
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let player, bullets, enemies, stars, particles, score, lives, wave, gameState, keys, enemyDir, enemySpeed, shootTimer, bossActive, boss, waveTransition;
+
+const YELLOW = '#FFE81F';
+const BLUE = '#4ab8ff';
+const RED = '#ff4444';
+const GREEN = '#44ff88';
+
+function renderShipCards() {
+  const container = document.getElementById('shipCards');
+  container.innerHTML = '';
+  Object.keys(SHIPS).forEach(key => {
+    const ship = SHIPS[key];
+    const card = document.createElement('div');
+    card.className = 'shipCard' + (key === selectedShip ? ' selected' : '');
+    card.onclick = () => { selectedShip = key; renderShipCards(); };
+    const miniCanvas = document.createElement('canvas');
+    miniCanvas.width = 60; miniCanvas.height = 50;
+    card.innerHTML = `<div class="shipName">${ship.name}</div>`;
+    card.appendChild(miniCanvas);
+    const statsDiv = document.createElement('div');
+    statsDiv.innerHTML = `
+      <div class="statRow"><span>VEL</span><div class="statBarBg"><div class="statBar" style="width:${ship.speedPct}%"></div></div></div>
+      <div class="statRow"><span>FUEGO</span><div class="statBarBg"><div class="statBar" style="width:${ship.firePct}%"></div></div></div>
+      <div class="statRow"><span>VIDA</span><div class="statBarBg"><div class="statBar" style="width:${ship.lifePct}%"></div></div></div>
+    `;
+    card.appendChild(statsDiv);
+    container.appendChild(card);
+    const mctx = miniCanvas.getContext('2d');
+    const scale = key === 'falcon' ? 1.1 : 1.4;
+    ship.draw(30, 25, scale, mctx);
+  });
+}
+
+function initStars() {
+  stars = Array.from({length: 80}, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: Math.random() * 1.2 + 0.3,
+    s: Math.random() * 0.4 + 0.1
+  }));
+}
+
+function togglePause() {
+  if (gameState === 'playing') {
+    gameState = 'paused';
+    document.getElementById('pauseBtn').textContent = '▶';
+    const ov = document.getElementById('overlay');
+    ov.style.display = 'block';
+    ov.innerHTML = `<h2>PAUSA</h2><p style="color:#4af;margin:6px 0">Score: ${score} · Wave: ${wave}</p><button id="startBtn" onclick="togglePause()" style="margin-top:14px;padding:8px 24px;background:transparent;border:1px solid #FFE81F;color:#FFE81F;font-family:monospace;font-size:14px;cursor:pointer;pointer-events:all">[ CONTINUAR ]</button>`;
+  } else if (gameState === 'paused') {
+    gameState = 'playing';
+    document.getElementById('pauseBtn').textContent = '⏸';
+    document.getElementById('overlay').style.display = 'none';
+    loop();
+  }
+}
+
+function startGame() {
+  document.getElementById('overlay').style.display = 'none';
+  fitCanvas();
+  const shipCfg = SHIPS[selectedShip];
+  player = { x: W/2, y: H - 50, w: 32, h: 28, speed: shipCfg.speed, cooldown: 0, fireCooldown: shipCfg.cooldown };
+  bullets = [];
+  enemies = [];
+  particles = [];
+  score = 0;
+  lives = shipCfg.lives;
+  wave = 1;
+  gameState = 'playing';
+  keys = {};
+  enemyDir = 1;
+  enemySpeed = 0.6;
+  shootTimer = 0;
+  bossActive = false;
+  boss = null;
+  waveTransition = false;
+  document.getElementById('pauseBtn').textContent = '⏸';
+  initStars();
+  spawnWave();
+  updateHUD();
+  loop();
+}
+
+function spawnWave() {
+  enemies = [];
+  bullets = bullets.filter(b => b.team === 'player');
+  bossActive = false;
+  boss = null;
+  shootTimer = 0;
+  waveTransition = false;
+  if (wave % 5 === 0) {
+    bossActive = true;
+    let bossType, hpBase, name;
+    const cyc = wave % 15;
+    if (cyc === 5) { bossType = 'deathstar'; hpBase = 20; name = 'DEATH STAR'; }
+    else if (cyc === 10) { bossType = 'vader'; hpBase = 32; name = 'DARTH VADER'; }
+    else { bossType = 'sidious'; hpBase = 36; name = 'EMPEROR SIDIOUS'; }
+    const hp = hpBase + Math.floor(wave/15) * 15;
+    boss = { x: W/2, y: 60, w: 60, h: 40, hp: hp, maxHp: hp, dir: 1, speed: 1.2, type: bossType, name: name, phase: 0, timer: 0 };
+    return;
+  }
+  const cols = Math.min(6 + Math.floor(wave/2), 9);
+  const rows = Math.min(1 + Math.floor(wave/3), 3);
+  const pattern = wave % 3;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      let x = 50 + c * 50;
+      let y = 40 + r * 40;
+      if (pattern === 1) {
+        y += Math.abs(c - (cols-1)/2) * 10;
+      } else if (pattern === 2) {
+        x += (r % 2) * 25;
+      }
+      enemies.push({ x, y, w: 28, h: 22, hp: 1, type: r === 0 ? 'elite' : 'basic' });
+    }
+  }
+}
+
+function updateHUD() {
+  document.getElementById('scoreVal').textContent = score;
+  document.getElementById('waveVal').textContent = wave;
+  const hearts = '❤️'.repeat(Math.max(0, lives));
+  document.getElementById('livesRow').textContent = 'LIVES: ' + (hearts || '💀');
+}
+
+function spawnParticles(x, y, color, n = 8) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = Math.random() * 3 + 1;
+    particles.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s, life: 1, color });
+  }
+}
+
+function drawXWing(x, y, scale = 1, targetCtx = ctx) {
+  const ctx = targetCtx;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#ccc';
+  ctx.beginPath();
+  ctx.moveTo(0, -14); ctx.lineTo(8, 6); ctx.lineTo(0, 2); ctx.lineTo(-8, 6);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#888';
+  ctx.beginPath();
+  ctx.moveTo(-16, -2); ctx.lineTo(-8, -8); ctx.lineTo(-6, 6); ctx.lineTo(-14, 8);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(16, -2); ctx.lineTo(8, -8); ctx.lineTo(6, 6); ctx.lineTo(14, 8);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = RED;
+  ctx.fillRect(-17, 6, 4, 3);
+  ctx.fillRect(13, 6, 4, 3);
+  ctx.fillStyle = '#e88';
+  ctx.fillRect(-2, -14, 4, 8);
+  ctx.restore();
+}
+
+function drawFalcon(x, y, scale = 1, targetCtx = ctx) {
+  const ctx = targetCtx;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#d8c9a8';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 18, 13, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle = '#a89878';
+  ctx.beginPath();
+  ctx.ellipse(-3, -2, 8, 7, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle = '#8a7a5a';
+  ctx.fillRect(-2, 8, 4, 8);
+  ctx.fillStyle = '#666';
+  ctx.beginPath(); ctx.arc(8, 4, 2.5, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#776a52';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0, 0, 18, 0.2, 2.9); ctx.stroke();
+  ctx.restore();
+}
+
+function drawTieRebelIcon(x, y, scale = 1, targetCtx = ctx) {
+  const ctx = targetCtx;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#7ddc7d';
+  ctx.strokeStyle = '#3a3';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#555';
+  ctx.fillRect(-14, -7, 6, 14);
+  ctx.fillRect(8, -7, 6, 14);
+  ctx.strokeStyle = '#3a3';
+  for (let i = -6; i <= 6; i += 4) { ctx.beginPath(); ctx.moveTo(-14, i); ctx.lineTo(-8, i); ctx.stroke(); }
+  for (let i = -6; i <= 6; i += 4) { ctx.beginPath(); ctx.moveTo(8, i); ctx.lineTo(14, i); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawPlayerShip(x, y) {
+  if (selectedShip === 'falcon') drawFalcon(x, y, 1.05);
+  else if (selectedShip === 'tie') drawTieRebelIcon(x, y, 1.1);
+  else drawXWing(x, y);
+}
+
+function drawTIE(x, y, elite = false) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = elite ? '#88aaff' : '#aaa';
+  ctx.strokeStyle = elite ? '#44f' : '#666';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#666';
+  ctx.fillRect(-14, -7, 6, 14);
+  ctx.fillRect(8, -7, 6, 14);
+  ctx.strokeStyle = elite ? '#22f' : '#555';
+  for (let i = -6; i <= 6; i += 4) { ctx.beginPath(); ctx.moveTo(-14, i); ctx.lineTo(-8, i); ctx.stroke(); }
+  for (let i = -6; i <= 6; i += 4) { ctx.beginPath(); ctx.moveTo(8, i); ctx.lineTo(14, i); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawBoss(b) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  if (b.type === 'deathstar') {
+    ctx.fillStyle = '#888';
+    ctx.strokeStyle = '#bbb';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, 28, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#666';
+    ctx.beginPath(); ctx.arc(0, 0, 28, Math.PI*0.95, Math.PI*1.15); ctx.stroke();
+    ctx.fillStyle = '#556';
+    ctx.beginPath(); ctx.arc(10, -10, 8, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#778';
+    ctx.beginPath(); ctx.arc(10, -10, 8, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = '#f44';
+    ctx.beginPath(); ctx.arc(10, -10, 2.5, 0, Math.PI*2); ctx.fill();
+  } else if (b.type === 'vader') {
+    ctx.fillStyle = '#1a1a1a';
+    ctx.strokeStyle = '#666';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -26); ctx.lineTo(22, -8); ctx.lineTo(16, 24); ctx.lineTo(-16, 24); ctx.lineTo(-22, -8);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#333';
+    ctx.beginPath(); ctx.arc(0, -2, 10, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#f44';
+    ctx.beginPath(); ctx.ellipse(-4, -4, 3, 4, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(4, -4, 3, 4, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#888';
+    ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, 18); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#2a1a33';
+    ctx.strokeStyle = '#a44dd6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i/8) * Math.PI*2 - Math.PI/2;
+      const r = i % 2 === 0 ? 26 : 18;
+      const px = Math.cos(a)*r, py = Math.sin(a)*r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#1a0d1f';
+    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI*2); ctx.fill();
+    const pulse = 0.5 + 0.5*Math.sin((b.timer||0)*0.15);
+    ctx.fillStyle = `rgba(180,80,255,${0.5+0.5*pulse})`;
+    ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+  const barW = 160, bx = b.x - barW/2, by = b.y - 46;
+  ctx.fillStyle = '#333'; ctx.fillRect(bx, by, barW, 8);
+  ctx.fillStyle = '#f44'; ctx.fillRect(bx, by, barW * (b.hp/b.maxHp), 8);
+  ctx.strokeStyle = '#f66'; ctx.lineWidth = 1; ctx.strokeRect(bx, by, barW, 8);
+  ctx.fillStyle = '#f88';
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(b.name || '', b.x, by - 4);
+  ctx.textAlign = 'left';
+}
+
+function loop() {
+  if (gameState === 'paused') return;
+  if (gameState !== 'playing') return;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  stars.forEach(s => {
+    s.y += s.s;
+    if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+    ctx.fillStyle = 'rgba(200,220,255,0.6)';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill();
+  });
+
+  if (keys['ArrowLeft'] && player.x - player.w/2 > 0) player.x -= player.speed;
+  if (keys['ArrowRight'] && player.x + player.w/2 < W) player.x += player.speed;
+  if (player.cooldown > 0) player.cooldown--;
+  if (keys[' '] && player.cooldown === 0) {
+    bullets.push({ x: player.x, y: player.y - 18, w: 3, h: 10, team: 'player' });
+    if (wave > 2) bullets.push({ x: player.x - 12, y: player.y - 10, w: 3, h: 8, team: 'player' });
+    if (wave > 2) bullets.push({ x: player.x + 12, y: player.y - 10, w: 3, h: 8, team: 'player' });
+    player.cooldown = player.fireCooldown;
+  }
+
+  if (!bossActive && enemies.length > 0) {
+    let hitWall = false;
+    enemies.forEach(e => { e.x += enemyDir * enemySpeed; if (e.x < 20 || e.x > W-20) hitWall = true; });
+    if (hitWall) {
+      enemyDir *= -1;
+      const drop = Math.max(12 - Math.floor(wave/3), 4);
+      enemies.forEach(e => e.y += drop);
+    }
+    shootTimer++;
+    if (shootTimer > Math.max(60 - wave*3, 30)) {
+      shootTimer = 0;
+      const shooter = enemies[Math.floor(Math.random() * enemies.length)];
+      if (shooter) bullets.push({ x: shooter.x, y: shooter.y + 14, w: 3, h: 8, team: 'enemy', speed: Math.min(3 + wave*0.2, 6) });
+    }
+  }
+
+  if (bossActive && boss) {
+    boss.timer = (boss.timer || 0) + 1;
+    boss.x += boss.dir * boss.speed;
+    if (boss.x < 60 || boss.x > W-60) boss.dir *= -1;
+    shootTimer++;
+    if (boss.type === 'deathstar') {
+      const rate = Math.max(28 - wave, 12);
+      if (shootTimer > rate) {
+        shootTimer = 0;
+        bullets.push({ x: boss.x, y: boss.y + 30, w: 4, h: 10, team: 'enemy', speed: 4 });
+        bullets.push({ x: boss.x - 20, y: boss.y + 20, w: 4, h: 10, team: 'enemy', speed: 3.5 });
+        bullets.push({ x: boss.x + 20, y: boss.y + 20, w: 4, h: 10, team: 'enemy', speed: 3.5 });
+      }
+    } else if (boss.type === 'vader') {
+      const rate = Math.max(22 - wave, 8);
+      if (shootTimer > rate) {
+        shootTimer = 0;
+        const ang = Math.atan2(player.x - boss.x, 1) * 0.3;
+        bullets.push({ x: boss.x - 10, y: boss.y + 24, w: 4, h: 10, team: 'enemy', speed: 4.5, vx: -ang });
+        bullets.push({ x: boss.x + 10, y: boss.y + 24, w: 4, h: 10, team: 'enemy', speed: 4.5, vx: ang });
+      }
+    } else {
+      const rate = Math.max(26 - Math.floor(wave/2), 14);
+      if (shootTimer > rate) {
+        shootTimer = 0;
+        const n = 3;
+        for (let i = 0; i < n; i++) {
+          const spread = (i - (n-1)/2) * 0.3;
+          bullets.push({ x: boss.x, y: boss.y + 26, w: 4, h: 10, team: 'enemy', speed: 3.5, vx: spread });
+        }
+      }
+    }
+  }
+
+  bullets.forEach(b => {
+    b.y += b.team === 'player' ? -8 : (b.speed || 4);
+    if (b.vx) b.x += b.vx * (b.speed || 4);
+  });
+
+  bullets = bullets.filter(b => b.y > -20 && b.y < H + 20 && b.x > -20 && b.x < W + 20);
+
+  bullets.filter(b => b.team === 'player').forEach(b => {
+    if (bossActive && boss) {
+      if (Math.abs(b.x - boss.x) < 30 && Math.abs(b.y - boss.y) < 28) {
+        boss.hp--;
+        spawnParticles(b.x, b.y, '#f88', 3);
+        b.y = -100;
+        score += 5;
+        if (boss.hp <= 0) {
+          spawnParticles(boss.x, boss.y, '#f44', 20);
+          spawnParticles(boss.x, boss.y, YELLOW, 20);
+          score += 500;
+          boss = null; bossActive = false;
+          wave++;
+          enemySpeed = Math.min(enemySpeed + 0.2, 2.2);
+          setTimeout(() => { spawnWave(); }, 1000);
+        }
+        updateHUD();
+      }
+    }
+    enemies.forEach(e => {
+      if (Math.abs(b.x - e.x) < 16 && Math.abs(b.y - e.y) < 14) {
+        e.hp--; b.y = -100;
+        spawnParticles(e.x, e.y, e.type === 'elite' ? '#88f' : '#f84', 6);
+        if (e.hp <= 0) {
+          score += e.type === 'elite' ? 30 : 10;
+          e.dead = true;
+          spawnParticles(e.x, e.y, YELLOW, 5);
+        }
+        updateHUD();
+      }
+    });
+  });
+
+  enemies = enemies.filter(e => !e.dead);
+
+  bullets.filter(b => b.team === 'enemy').forEach(b => {
+    if (Math.abs(b.x - player.x) < 18 && Math.abs(b.y - player.y) < 16) {
+      b.y = H + 100;
+      lives--;
+      spawnParticles(player.x, player.y, RED, 10);
+      updateHUD();
+      if (lives <= 0) { gameOver(); }
+    }
+  });
+
+  enemies.forEach(e => { if (e.y + 14 > player.y - 16) { lives = 0; updateHUD(); gameOver(); } });
+
+  if (!bossActive && enemies.length === 0 && !waveTransition) {
+    waveTransition = true;
+    wave++;
+    enemySpeed = Math.min(enemySpeed + 0.1, 2.2);
+    setTimeout(() => { if (gameState === 'playing') { spawnWave(); } }, 800);
+  }
+
+  if (waveTransition && !bossActive) {
+    ctx.fillStyle = YELLOW;
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`WAVE ${wave}`, W/2, H/2);
+    ctx.textAlign = 'left';
+  }
+
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.life -= 0.05;
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  particles = particles.filter(p => p.life > 0);
+
+  bullets.forEach(b => {
+    ctx.fillStyle = b.team === 'player' ? GREEN : RED;
+    if (b.team === 'player') ctx.shadowColor = GREEN;
+    else ctx.shadowColor = RED;
+    ctx.shadowBlur = 6;
+    ctx.fillRect(b.x - b.w/2, b.y - b.h/2, b.w, b.h);
+    ctx.shadowBlur = 0;
+  });
+
+  if (!bossActive) enemies.forEach(e => drawTIE(e.x, e.y, e.type === 'elite'));
+  if (bossActive && boss) drawBoss(boss);
+
+  drawPlayerShip(player.x, player.y);
+
+  ctx.fillStyle = YELLOW;
+  ctx.font = '11px monospace';
+  if (bossActive && boss) {
+    ctx.fillStyle = '#f44';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    const warnings = { deathstar: '⚠ DEATH STAR APPROACHING', vader: '⚠ VADER HAS ARRIVED', sidious: '⚠ THE EMPEROR STRIKES' };
+    ctx.fillText(warnings[boss.type] || '⚠ BOSS', W/2, H - 8);
+    ctx.textAlign = 'left';
+  }
+
+  requestAnimationFrame(loop);
+}
+
+function gameOver() {
+  gameState = 'over';
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'block';
+  ov.innerHTML = `<h2>GAME OVER</h2><p style="color:#f44;margin:6px 0">La Fuerza no te acompaña hoy...</p><p style="color:#4af;margin:4px 0">Score: ${score}</p><button id="startBtn" onclick="location.reload()" style="margin-top:14px;padding:8px 24px;background:transparent;border:1px solid #FFE81F;color:#FFE81F;font-family:monospace;font-size:14px;cursor:pointer;pointer-events:all">[ INTENTAR DE NUEVO ]</button>`;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'p' || e.key === 'Escape') { togglePause(); return; }
+  if (keys !== undefined) keys[e.key] = true;
+  if (e.key === ' ') e.preventDefault();
+});
+document.addEventListener('keyup', e => { if (keys !== undefined) keys[e.key] = false; });
+
+function setupTouchControls() {
+  const btnLeft = document.getElementById('btnLeft');
+  const btnRight = document.getElementById('btnRight');
+  const fireBtn = document.getElementById('fireBtn');
+
+  function bindHold(el, keyName) {
+    const press = (e) => { e.preventDefault(); if (keys !== undefined) keys[keyName] = true; el.classList.add('active'); };
+    const release = (e) => { if (e) e.preventDefault(); if (keys !== undefined) keys[keyName] = false; el.classList.remove('active'); };
+    el.addEventListener('touchstart', press, { passive: false });
+    el.addEventListener('touchend', release, { passive: false });
+    el.addEventListener('touchcancel', release, { passive: false });
+    el.addEventListener('mousedown', press);
+    el.addEventListener('mouseup', release);
+    el.addEventListener('mouseleave', release);
+  }
+
+  bindHold(btnLeft, 'ArrowLeft');
+  bindHold(btnRight, 'ArrowRight');
+  bindHold(fireBtn, ' ');
+}
+function fitCanvas() {
+  const container = document.getElementById('gameContainer');
+  const hud = document.getElementById('hud');
+  const touchControls = document.getElementById('touchControls');
+  const containerWidth = container.clientWidth;
+  const availableWidth = containerWidth > 0 ? containerWidth : window.innerWidth;
+
+  const hudHeight = hud ? hud.offsetHeight : 0;
+  const touchHeight = (touchControls && getComputedStyle(touchControls).display !== 'none') ? touchControls.offsetHeight + 10 : 0;
+  const verticalChrome = hudHeight + touchHeight + 40;
+  const availableHeight = Math.max(window.innerHeight - verticalChrome, 240);
+
+  const ratio = H / W;
+  let targetWidth = Math.min(availableWidth - 16, 500);
+  let targetHeight = targetWidth * ratio;
+
+  if (targetHeight > availableHeight) {
+    targetHeight = availableHeight;
+    targetWidth = targetHeight / ratio;
+  }
+
+  canvas.style.width = targetWidth + 'px';
+  canvas.style.height = targetHeight + 'px';
+}
+window.addEventListener('resize', fitCanvas);
+window.addEventListener('orientationchange', fitCanvas);
+fitCanvas();
+
+setupTouchControls();
+
+initStars();
+renderShipCards();
+</script>
