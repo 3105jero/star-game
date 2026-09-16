@@ -29,8 +29,9 @@ body { background: #000; }
 #canvas {
   border: 1px solid #4af3;
   display: block;
-  cursor: none;
+  cursor: crosshair;
 }
+#canvas.playing { cursor: none; }
 #overlay {
   position: absolute;
   top: 50%;
@@ -123,6 +124,27 @@ body { background: #000; }
 }
 #fireBtn:active, #fireBtn.active { background: #FFE81F33; }
 
+#secretToast {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #FFE81F;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  background: #000c;
+  border: 1px solid #FFE81F88;
+  padding: 6px 14px;
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#secretToast.show { opacity: 1; }
+#trenchBtn { display: none; }
+#trenchBtn.unlocked { display: inline-block; }
+
 @media (pointer: coarse), (max-width: 640px) {
   #touchControls { display: flex; }
 }
@@ -149,10 +171,13 @@ body { background: #000; }
       <h2>✦ STAR WARS ✦</h2>
       <p>Flechas ← → para mover · Espacio para disparar</p>
       <p style="color:#FFE81F;opacity:0.85;margin-top:4px">MEJOR: <span id="highScoreVal">0</span></p>
+      <p id="secretCounter" style="color:#4af;opacity:0.7;margin-top:2px;font-size:11px">SECRETOS: <span id="secretVal">0</span>/3</p>
       <div id="shipCards"></div>
       <button id="startBtn" onclick="startGame()" style="margin-top:16px">[ INICIAR ]</button>
+      <button id="trenchBtn" onclick="startTrenchRun()" style="margin-top:10px;padding:8px 20px;background:transparent;border:1px solid #f44;color:#f44;font-family:monospace;font-size:13px;cursor:pointer;pointer-events:all;letter-spacing:0.08em">[ ⚠ TRENCH RUN ⚠ ]</button>
     </div>
   </div>
+  <div id="secretToast"></div>
 </div>
 
 <script>
@@ -183,6 +208,9 @@ let player, bullets, enemies, stars, particles, powerups, score, lives, wave, ga
 let shakeMag = 0;
 let shakeX = 0, shakeY = 0;
 let highScore = parseInt(localStorage.getItem('swShooterHighScore') || '0', 10);
+let secretDroid = null;
+let droidSpawnedWave = 0;
+let trench = null;
 
 const YELLOW = '#FFE81F';
 const BLUE = '#4ab8ff';
@@ -281,6 +309,84 @@ function sfxPowerup() {
 function sfxShieldBreak() {
   playTone({ freq: 700, endFreq: 300, type: 'sine', dur: 0.15, vol: 0.12 });
 }
+function sfxSecret() {
+  [523, 659, 784, 1047].forEach((f, i) => playTone({ freq: f, type: 'sine', dur: 0.18, vol: 0.11, delay: i * 0.09 }));
+}
+function sfxUnlock() {
+  [392, 523, 659, 784, 1047, 1319].forEach((f, i) => playTone({ freq: f, type: 'square', dur: 0.22, vol: 0.12, delay: i * 0.11 }));
+}
+function sfxTorpedo() {
+  playTone({ freq: 1200, endFreq: 200, type: 'sine', dur: 0.5, vol: 0.16 });
+  playNoise({ dur: 0.4, vol: 0.12, filterFreq: 2500, delay: 0.1 });
+}
+function sfxTurret() {
+  playTone({ freq: 420, endFreq: 180, type: 'sawtooth', dur: 0.12, vol: 0.07 });
+}
+
+// ---------- Sistema de secretos (persistente) ----------
+const SECRET_IDS = ['star', 'droid', 'code'];
+let secrets = {};
+try {
+  secrets = JSON.parse(localStorage.getItem('swShooterSecrets') || '{}');
+} catch (e) { secrets = {}; }
+
+function secretCount() {
+  return SECRET_IDS.filter(id => secrets[id]).length;
+}
+function allSecretsFound() {
+  return secretCount() === SECRET_IDS.length;
+}
+
+function showToast(msg, ms = 2600) {
+  const t = document.getElementById('secretToast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function findSecret(id, label) {
+  if (secrets[id]) return;
+  secrets[id] = true;
+  localStorage.setItem('swShooterSecrets', JSON.stringify(secrets));
+  updateSecretUI();
+  if (allSecretsFound()) {
+    sfxUnlock();
+    showToast('✦ TRENCH RUN DESBLOQUEADO ✦', 4200);
+  } else {
+    sfxSecret();
+    showToast(`✦ SECRETO ${secretCount()}/3 — ${label}`, 2800);
+  }
+}
+
+function updateSecretUI() {
+  const sv = document.getElementById('secretVal');
+  if (sv) sv.textContent = secretCount();
+  const tb = document.getElementById('trenchBtn');
+  if (tb) tb.classList.toggle('unlocked', allSecretsFound());
+  const sc = document.getElementById('secretCounter');
+  if (sc) {
+    const hints = [
+      'SECRETOS: 0/3 · algo brilla distinto entre las estrellas...',
+      'SECRETOS: 1/3 · dicen que un droide perdido cruza la batalla',
+      'SECRETOS: 2/3 · un nombre de 4 caracteres abre la última puerta',
+      'SECRETOS: 3/3 ✦ COMPLETO'
+    ];
+    sc.textContent = hints[secretCount()];
+    sc.style.color = allSecretsFound() ? '#FFE81F' : '#4af';
+  }
+}
+
+// Secreto 3: escribir "R2D2" en cualquier momento
+let codeBuffer = '';
+document.addEventListener('keydown', e => {
+  if (!e.key || e.key.length !== 1) return;
+  codeBuffer = (codeBuffer + e.key.toUpperCase()).slice(-4);
+  if (codeBuffer === 'R2D2') {
+    findSecret('code', 'CÓDIGO R2-D2');
+    codeBuffer = '';
+  }
+});
 
 function addShake(amount) {
   shakeMag = Math.min(shakeMag + amount, 14);
@@ -321,15 +427,90 @@ function initStars() {
   }));
 }
 
+// ---------- Secreto 1: estrella dorada oculta en el menú ----------
+let secretStar = null;
+
+function initMenuScene() {
+  initStars();
+  // La estrella spawnea en los márgenes, nunca detrás del panel central
+  const zones = [
+    { x0: 20, x1: 95,     y0: 20, y1: H - 20 },   // franja izquierda
+    { x0: W - 95, x1: W - 20, y0: 20, y1: H - 20 }, // franja derecha
+    { x0: 20, x1: W - 20, y0: 16, y1: 52 },       // franja superior
+    { x0: 20, x1: W - 20, y0: H - 52, y1: H - 16 } // franja inferior
+  ];
+  const zn = zones[Math.floor(Math.random() * zones.length)];
+  secretStar = {
+    x: zn.x0 + Math.random() * (zn.x1 - zn.x0),
+    y: zn.y0 + Math.random() * (zn.y1 - zn.y0),
+    r: 2.8,
+    phase: Math.random() * Math.PI * 2
+  };
+}
+
+function menuLoop() {
+  if (gameState === 'playing' || gameState === 'trench') return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  stars.forEach(s => {
+    s.y += s.s;
+    if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+    ctx.fillStyle = 'rgba(200,220,255,0.6)';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill();
+  });
+  if (secretStar && !secrets.star) {
+    secretStar.phase += 0.045;
+    const tw = 0.45 + 0.55 * Math.abs(Math.sin(secretStar.phase));
+    ctx.globalAlpha = tw;
+    ctx.fillStyle = YELLOW;
+    ctx.shadowColor = YELLOW;
+    ctx.shadowBlur = 12 * tw;
+    ctx.beginPath(); ctx.arc(secretStar.x, secretStar.y, secretStar.r, 0, Math.PI*2); ctx.fill();
+    // destellos en cruz, para que no se confunda con una estrella común
+    ctx.strokeStyle = YELLOW;
+    ctx.lineWidth = 1;
+    const ray = 5 + 3 * tw;
+    ctx.beginPath();
+    ctx.moveTo(secretStar.x - ray, secretStar.y); ctx.lineTo(secretStar.x + ray, secretStar.y);
+    ctx.moveTo(secretStar.x, secretStar.y - ray); ctx.lineTo(secretStar.x, secretStar.y + ray);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+  requestAnimationFrame(menuLoop);
+}
+
+function handleMenuClick(clientX, clientY) {
+  if (gameState === 'playing' || gameState === 'trench') return;
+  if (!secretStar || secrets.star) return;
+  const rect = canvas.getBoundingClientRect();
+  if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return;
+  const x = (clientX - rect.left) * (canvas.width / rect.width);
+  const y = (clientY - rect.top) * (canvas.height / rect.height);
+  if (Math.hypot(x - secretStar.x, y - secretStar.y) < 22) {
+    findSecret('star', 'ESTRELLA PERDIDA');
+  }
+}
+// A nivel documento: el overlay tiene pointer-events, así que un listener
+// solo en el canvas no recibiría los clicks que caen sobre el panel.
+document.addEventListener('click', e => handleMenuClick(e.clientX, e.clientY));
+document.addEventListener('touchend', e => {
+  const t = e.changedTouches && e.changedTouches[0];
+  if (t) handleMenuClick(t.clientX, t.clientY);
+}, { passive: true });
+
 function togglePause() {
   if (gameState === 'playing') {
     gameState = 'paused';
+    canvas.classList.remove('playing');
     document.getElementById('pauseBtn').textContent = '▶';
     const ov = document.getElementById('overlay');
     ov.style.display = 'block';
     ov.innerHTML = `<h2>PAUSA</h2><p style="color:#4af;margin:6px 0">Score: ${score} · Wave: ${wave}</p><button id="startBtn" onclick="togglePause()" style="margin-top:14px;padding:8px 24px;background:transparent;border:1px solid #FFE81F;color:#FFE81F;font-family:monospace;font-size:14px;cursor:pointer;pointer-events:all">[ CONTINUAR ]</button>`;
   } else if (gameState === 'paused') {
     gameState = 'playing';
+    canvas.classList.add('playing');
     document.getElementById('pauseBtn').textContent = '⏸';
     document.getElementById('overlay').style.display = 'none';
     loop();
@@ -349,6 +530,7 @@ function startGame() {
   lives = shipCfg.lives;
   wave = 1;
   gameState = 'playing';
+  canvas.classList.add('playing');
   keys = {};
   enemyDir = 1;
   enemySpeed = 0.6;
@@ -357,6 +539,8 @@ function startGame() {
   boss = null;
   waveTransition = false;
   shakeMag = 0;
+  secretDroid = null;
+  droidSpawnedWave = 0;
   getAudioCtx();
   document.getElementById('muteBtn').textContent = muted ? '🔇' : '🔊';
   document.getElementById('pauseBtn').textContent = '⏸';
@@ -380,7 +564,7 @@ function spawnWave() {
     if (cyc === 5) { bossType = 'deathstar'; hpBase = 20; name = 'DEATH STAR'; }
     else if (cyc === 10) { bossType = 'vader'; hpBase = 32; name = 'DARTH VADER'; }
     else { bossType = 'sidious'; hpBase = 36; name = 'EMPEROR SIDIOUS'; }
-    const loopNum = Math.floor(wave/15);
+    const loopNum = Math.floor((wave - 5) / 15);
     const hp = hpBase + loopNum * 15;
     if (loopNum >= 1) name += ' MK-' + (loopNum + 1);
     boss = { x: W/2, y: 60, w: 60, h: 40, hp: hp, maxHp: hp, dir: 1, speed: 1.2, type: bossType, name: name, phase: 0, timer: 0, flash: 0, loopNum };
@@ -601,6 +785,25 @@ function drawBoss(b) {
   ctx.textAlign = 'left';
 }
 
+function drawSecretDroid(x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.shadowColor = YELLOW;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#d4af37';
+  ctx.beginPath(); ctx.arc(0, -8, 7, Math.PI, 0); ctx.fill();
+  ctx.fillRect(-7, -8, 14, 14);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#8a6d1f';
+  ctx.fillRect(-7, 0, 14, 3);
+  ctx.fillStyle = BLUE;
+  ctx.beginPath(); ctx.arc(0, -9, 2.5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#5a4a1a';
+  ctx.fillRect(-4, 3, 3, 3);
+  ctx.fillRect(1, 3, 3, 3);
+  ctx.restore();
+}
+
 function drawPowerup(p) {
   ctx.save();
   ctx.translate(p.x, p.y);
@@ -647,6 +850,25 @@ function loop() {
     ctx.fillStyle = 'rgba(200,220,255,0.6)';
     ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill();
   });
+
+  // Secreto 2: droide dorado que cruza una sola vez en la oleada 3
+  if (!secrets.droid && wave === 3 && droidSpawnedWave !== 3 && !waveTransition) {
+    droidSpawnedWave = 3;
+    const fromLeft = Math.random() < 0.5;
+    secretDroid = {
+      x: fromLeft ? -30 : W + 30,
+      y: 70 + Math.random() * 110,
+      vx: fromLeft ? 1.5 : -1.5,
+      bob: 0
+    };
+  }
+  if (secretDroid) {
+    secretDroid.x += secretDroid.vx;
+    secretDroid.bob += 0.12;
+    secretDroid.drawY = secretDroid.y + Math.sin(secretDroid.bob) * 6;
+    drawSecretDroid(secretDroid.x, secretDroid.drawY);
+    if (secretDroid.x < -50 || secretDroid.x > W + 50) secretDroid = null;
+  }
 
   if (keys['ArrowLeft'] && player.x - player.w/2 > 0) player.x -= player.speed;
   if (keys['ArrowRight'] && player.x + player.w/2 < W) player.x += player.speed;
@@ -731,6 +953,14 @@ function loop() {
   bullets = bullets.filter(b => b.y > -20 && b.y < H + 20 && b.x > -20 && b.x < W + 20);
 
   bullets.filter(b => b.team === 'player').forEach(b => {
+    if (secretDroid && Math.abs(b.x - secretDroid.x) < 16 && Math.abs(b.y - (secretDroid.drawY ?? secretDroid.y)) < 16) {
+      b.y = -100;
+      spawnParticles(secretDroid.x, secretDroid.drawY ?? secretDroid.y, YELLOW, 18);
+      findSecret('droid', 'DROIDE DORADO');
+      score += 250;
+      secretDroid = null;
+      updateHUD();
+    }
     if (bossActive && boss) {
       if (Math.abs(b.x - boss.x) < 30 && Math.abs(b.y - boss.y) < 28) {
         boss.hp--;
@@ -757,8 +987,7 @@ function loop() {
       }
     }
     enemies.forEach(e => {
-      if (Math.abs(b.x - e.x) < 16 && Math.abs(b.y - e.y) < 14) {
-        e.hp--; b.y = -100;
+      if (Math.abs(b.x - e.x) < 16 && Math.abs(b.y - e.y) < 14) {        e.hp--; b.y = -100;
         spawnParticles(e.x, e.y, e.type === 'elite' ? '#88f' : '#f84', 6);
         if (e.hp <= 0) {
           score += e.type === 'elite' ? 30 : 10;
@@ -880,8 +1109,499 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
+// ============ TRENCH RUN — modo secreto pseudo-3D ============
+const TRENCH_LEN = 13000;     // profundidad total del canal
+const FOV = 260;              // factor de proyección en perspectiva
+const HORIZON = H * 0.42;     // línea de horizonte
+const TRENCH_HALF = 150;      // media anchura del canal en unidades de mundo
+const TRENCH_DEPTH = 130;     // altura de las paredes
+
+function proj(wx, wy, wz) {
+  // wz = distancia hacia adelante (siempre > 0). Devuelve pantalla + escala.
+  const z = Math.max(wz, 1);
+  const scale = FOV / z;
+  return {
+    x: W/2 + wx * scale,
+    y: HORIZON + wy * scale,
+    scale
+  };
+}
+
+function startTrenchRun() {
+  if (!allSecretsFound()) return;
+  document.getElementById('overlay').style.display = 'none';
+  fitCanvas();
+  getAudioCtx();
+  gameState = 'trench';
+  canvas.classList.add('playing');
+  keys = {};
+  shakeMag = 0;
+  particles = [];
+  trench = {
+    z: 0,                  // distancia recorrida
+    speed: 5.2,
+    x: 0,                  // posición lateral del jugador (mundo)
+    y: 40,                 // altura del jugador (positivo = más abajo)
+    vx: 0,
+    lives: 3,
+    invuln: 0,
+    obstacles: [],
+    shots: [],
+    myShots: [],
+    cooldown: 0,
+    destroyed: 0,
+    torpedo: null,
+    won: false,
+    ended: false,
+    hitFlash: 0,
+    nextSpawnZ: 400,
+    tick: 0
+  };
+  buildTrenchCourse();
+  updateTrenchHUD();
+  showToast('← → ↑ ↓ esquivar · ESPACIO disparar · llega al puerto', 4200);
+  trenchLoop();
+}
+
+function buildTrenchCourse() {
+  // Barreras y torretas distribuidas a lo largo del canal
+  let z = 420;
+  while (z < TRENCH_LEN - 300) {
+    const r = Math.random();
+    if (r < 0.34) {
+      // Barrera lateral: bloquea un lado del canal (sólida, hay que esquivar)
+      const side = Math.random() < 0.5 ? -1 : 1;
+      trench.obstacles.push({
+        type: 'barrier', z,
+        x: side * 75, w: 78, h: 90, y: 30
+      });
+    } else if (r < 0.58) {
+      // Viga horizontal: hay que pasar por arriba o por abajo
+      const low = Math.random() < 0.5;
+      trench.obstacles.push({
+        type: 'beam', z,
+        x: 0, w: TRENCH_HALF * 2, h: 42,
+        y: low ? 72 : -6
+      });
+    } else if (r < 0.84) {
+      // Torreta: dispara hacia la cámara — se puede destruir a tiros
+      trench.obstacles.push({
+        type: 'turret', z,
+        x: (Math.random() * 2 - 1) * 110,
+        y: 62, w: 26, h: 26,
+        hp: 2,
+        cooldown: Math.floor(Math.random() * 60)
+      });
+    } else {
+      // Panel de reactor: bloquea el paso, pero se puede volar a tiros
+      trench.obstacles.push({
+        type: 'panel', z,
+        x: (Math.random() * 2 - 1) * 60,
+        y: 30, w: 58, h: 58,
+        hp: 3
+      });
+    }
+    z += 240 + Math.random() * 200;
+  }
+  // El puerto de escape al final
+  trench.obstacles.push({ type: 'port', z: TRENCH_LEN - 120, x: 0, y: 34, w: 46, h: 46 });
+}
+
+function updateTrenchHUD() {
+  document.getElementById('scoreVal').textContent = score;
+  document.getElementById('waveVal').textContent = 'TRENCH';
+  const hearts = '❤️'.repeat(Math.max(0, trench.lives));
+  const pct = Math.min(100, Math.floor((trench.z / TRENCH_LEN) * 100));
+  document.getElementById('livesRow').textContent =
+    'LIVES: ' + (hearts || '💀') + '  💥' + trench.destroyed + '  ' + pct + '%';
+}
+
+function trenchHit() {
+  if (trench.invuln > 0) return;
+  trench.lives--;
+  trench.invuln = 70;
+  trench.hitFlash = 12;
+  sfxPlayerHit();
+  addShake(9);
+  spawnParticles(W/2 + trench.x * (FOV/200), HORIZON + trench.y * (FOV/200), RED, 16);
+  updateTrenchHUD();
+  if (trench.lives <= 0) endTrenchRun(false);
+}
+
+function endTrenchRun(won) {
+  if (trench.ended) return;
+  trench.ended = true;
+  trench.won = won;
+  gameState = 'trenchOver';
+  canvas.classList.remove('playing');
+  if (won) {
+    score += 5000;
+    sfxTorpedo();
+    setTimeout(() => sfxBossDeath(), 400);
+    addShake(14);
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('swShooterHighScore', String(highScore));
+    }
+  } else {
+    sfxGameOver();
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('swShooterHighScore', String(highScore));
+    }
+  }
+  const ov = document.getElementById('overlay');
+  ov.style.display = 'block';
+  ov.innerHTML = won
+    ? `<h2 style="color:#FFE81F">✦ ¡IMPACTO DIRECTO! ✦</h2><p style="color:#4af;margin:6px 0">La Estrella de la Muerte ha sido destruida.</p><p style="color:#FFE81F;margin:4px 0">+5000 pts · ${trench.destroyed} objetivos destruidos</p><p style="color:#4af;margin:4px 0">Score: ${score}</p><button id="startBtn" onclick="location.reload()" style="margin-top:14px;padding:8px 24px;background:transparent;border:1px solid #FFE81F;color:#FFE81F;font-family:monospace;font-size:14px;cursor:pointer;pointer-events:all">[ VOLVER ]</button>`
+    : `<h2 style="color:#f44">MISIÓN FALLIDA</h2><p style="color:#f88;margin:6px 0">El canal se cobró otra nave...</p><p style="color:#4af;margin:4px 0">Avance: ${Math.floor((trench.z/TRENCH_LEN)*100)}% · ${trench.destroyed} destruidos</p><button id="startBtn" onclick="startTrenchRun()" style="margin-top:14px;padding:8px 24px;background:transparent;border:1px solid #f44;color:#f44;font-family:monospace;font-size:14px;cursor:pointer;pointer-events:all">[ REINTENTAR ]</button><button onclick="location.reload()" style="margin-top:8px;padding:6px 18px;background:transparent;border:1px solid #4af;color:#4af;font-family:monospace;font-size:12px;cursor:pointer;pointer-events:all;display:block;margin-left:auto;margin-right:auto">[ MENÚ ]</button>`;
+}
+
+function drawTrenchWalls() {
+  // Suelo y cielo
+  ctx.fillStyle = '#05070c';
+  ctx.fillRect(0, 0, W, HORIZON);
+  ctx.fillStyle = '#0a0d14';
+  ctx.fillRect(0, HORIZON, W, H - HORIZON);
+
+  // Líneas de perspectiva del canal (paneles que se acercan)
+  const spacing = 130;
+  const startZ = spacing - (trench.z % spacing);
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 22; i++) {
+    const z = startZ + i * spacing;
+    if (z > 2200) break;
+    const near = proj(-TRENCH_HALF, TRENCH_DEPTH, z);
+    const far = proj(TRENCH_HALF, TRENCH_DEPTH, z);
+    const top = proj(-TRENCH_HALF, -TRENCH_DEPTH, z);
+    const alpha = Math.max(0.05, 0.45 * (1 - z / 2200));
+    ctx.strokeStyle = `rgba(120,150,190,${alpha})`;
+    // costilla vertical izquierda y derecha
+    ctx.beginPath();
+    ctx.moveTo(near.x, top.y); ctx.lineTo(near.x, near.y);
+    ctx.moveTo(far.x, proj(TRENCH_HALF, -TRENCH_DEPTH, z).y); ctx.lineTo(far.x, far.y);
+    ctx.stroke();
+    // piso
+    ctx.beginPath();
+    ctx.moveTo(near.x, near.y); ctx.lineTo(far.x, far.y);
+    ctx.stroke();
+  }
+
+  // Bordes largos del canal (líneas de fuga)
+  ctx.strokeStyle = 'rgba(150,180,220,0.55)';
+  ctx.lineWidth = 2;
+  const nL = proj(-TRENCH_HALF, TRENCH_DEPTH, 40), fL = proj(-TRENCH_HALF, TRENCH_DEPTH, 2200);
+  const nR = proj(TRENCH_HALF, TRENCH_DEPTH, 40), fR = proj(TRENCH_HALF, TRENCH_DEPTH, 2200);
+  const nTL = proj(-TRENCH_HALF, -TRENCH_DEPTH, 40), fTL = proj(-TRENCH_HALF, -TRENCH_DEPTH, 2200);
+  const nTR = proj(TRENCH_HALF, -TRENCH_DEPTH, 40), fTR = proj(TRENCH_HALF, -TRENCH_DEPTH, 2200);
+  ctx.beginPath();
+  ctx.moveTo(nL.x, nL.y); ctx.lineTo(fL.x, fL.y);
+  ctx.moveTo(nR.x, nR.y); ctx.lineTo(fR.x, fR.y);
+  ctx.moveTo(nTL.x, nTL.y); ctx.lineTo(fTL.x, fTL.y);
+  ctx.moveTo(nTR.x, nTR.y); ctx.lineTo(fTR.x, fTR.y);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+function drawTrenchObstacle(o, rz) {
+  const alpha = Math.max(0, Math.min(1, 1 - rz / 1900));
+  if (alpha <= 0.02) return;
+  const tl = proj(o.x - o.w/2, o.y - o.h/2, rz);
+  const br = proj(o.x + o.w/2, o.y + o.h/2, rz);
+  const w = br.x - tl.x, h = br.y - tl.y;
+
+  ctx.globalAlpha = alpha;
+  if (o.type === 'barrier') {
+    ctx.fillStyle = '#2b3340';
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.strokeStyle = '#7d8fa8';
+    ctx.strokeRect(tl.x, tl.y, w, h);
+    ctx.fillStyle = 'rgba(255,100,60,0.5)';
+    ctx.fillRect(tl.x, tl.y, w, Math.max(2, h * 0.1));
+  } else if (o.type === 'beam') {
+    ctx.fillStyle = '#39414f';
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.strokeStyle = '#8fa2bb';
+    ctx.strokeRect(tl.x, tl.y, w, h);
+    ctx.fillStyle = 'rgba(120,180,255,0.35)';
+    for (let i = 0; i < 4; i++) {
+      ctx.fillRect(tl.x + w * (0.15 + i * 0.22), tl.y + h * 0.3, Math.max(1, w * 0.04), h * 0.4);
+    }
+  } else if (o.type === 'turret') {
+    ctx.fillStyle = '#4a3340';
+    ctx.beginPath();
+    ctx.ellipse(tl.x + w/2, tl.y + h/2, Math.abs(w/2), Math.abs(h/2), 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#c86';
+    ctx.stroke();
+    const pulse = 0.5 + 0.5 * Math.sin(trench.tick * 0.2 + o.z);
+    ctx.fillStyle = `rgba(255,80,80,${0.6 + 0.4*pulse})`;
+    ctx.beginPath();
+    ctx.arc(tl.x + w/2, tl.y + h/2, Math.max(1.5, Math.abs(w) * 0.16), 0, Math.PI*2);
+    ctx.fill();
+  } else if (o.type === 'panel') {
+    ctx.fillStyle = '#243044';
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.strokeStyle = '#6cf';
+    ctx.strokeRect(tl.x, tl.y, w, h);
+    // núcleo expuesto: señal visual de que es destructible
+    const pulse = 0.5 + 0.5 * Math.sin(trench.tick * 0.18 + o.z);
+    ctx.fillStyle = `rgba(80,220,255,${0.35 + 0.35*pulse})`;
+    ctx.beginPath();
+    ctx.arc(tl.x + w/2, tl.y + h/2, Math.max(2, Math.abs(w) * 0.22), 0, Math.PI*2);
+    ctx.fill();
+    // marcas de daño según HP restante
+    if (o.hp <= 2) {
+      ctx.strokeStyle = 'rgba(255,140,60,0.8)';
+      ctx.beginPath();
+      ctx.moveTo(tl.x + w*0.2, tl.y + h*0.25); ctx.lineTo(tl.x + w*0.7, tl.y + h*0.6);
+      ctx.stroke();
+    }
+    if (o.hp <= 1) {
+      ctx.beginPath();
+      ctx.moveTo(tl.x + w*0.75, tl.y + h*0.2); ctx.lineTo(tl.x + w*0.3, tl.y + h*0.75);
+      ctx.stroke();
+    }
+  } else if (o.type === 'port') {
+    const pulse = 0.5 + 0.5 * Math.sin(trench.tick * 0.12);
+    ctx.fillStyle = '#0a0a0a';
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.strokeStyle = YELLOW;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = YELLOW;
+    ctx.shadowBlur = 14 * pulse;
+    ctx.strokeRect(tl.x, tl.y, w, h);
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = `rgba(255,232,31,${0.25 + 0.25*pulse})`;
+    ctx.fillRect(tl.x + w*0.25, tl.y + h*0.25, w*0.5, h*0.5);
+  }
+  if (o.flash > 0) {
+    ctx.globalAlpha = alpha * (o.flash / 6) * 0.8;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(tl.x, tl.y, w, h);
+    ctx.globalAlpha = 1;
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawTrenchShip() {
+  if (trench.invuln > 0 && Math.floor(trench.invuln / 4) % 2 === 1) return;
+  const p = proj(trench.x, trench.y, 190);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  const tilt = Math.max(-0.28, Math.min(0.28, trench.vx * 0.05));
+  ctx.rotate(tilt);
+  ctx.scale(1.5, 1.5);
+  // vista trasera del X-Wing
+  ctx.fillStyle = '#b8bcc4';
+  ctx.beginPath();
+  ctx.moveTo(0, -6); ctx.lineTo(5, 4); ctx.lineTo(-5, 4);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#8c9098';
+  ctx.beginPath();
+  ctx.moveTo(-6, -4); ctx.lineTo(-18, -9); ctx.lineTo(-18, -5); ctx.lineTo(-6, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(6, -4); ctx.lineTo(18, -9); ctx.lineTo(18, -5); ctx.lineTo(6, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-6, 1); ctx.lineTo(-18, 7); ctx.lineTo(-18, 3); ctx.lineTo(-6, -1);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(6, 1); ctx.lineTo(18, 7); ctx.lineTo(18, 3); ctx.lineTo(6, -1);
+  ctx.closePath(); ctx.fill();
+  // motores encendidos
+  const glow = 0.6 + 0.4 * Math.sin(trench.tick * 0.4);
+  ctx.fillStyle = `rgba(90,180,255,${glow})`;
+  [-13, -5, 5, 13].forEach(ex => {
+    ctx.beginPath(); ctx.arc(ex, 2, 2.2, 0, Math.PI*2); ctx.fill();
+  });
+  ctx.restore();
+}
+
+function trenchLoop() {
+  if (gameState !== 'trench') return;
+  trench.tick++;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (shakeMag > 0.3) {
+    shakeX = (Math.random()*2-1) * shakeMag;
+    shakeY = (Math.random()*2-1) * shakeMag;
+    shakeMag *= 0.85;
+  } else { shakeX = 0; shakeY = 0; shakeMag = 0; }
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
+
+  // avance y control
+  trench.z += trench.speed;
+  trench.speed = Math.min(trench.speed + 0.0016, 9);
+  const accel = 0.65, maxV = 6.5;
+  if (keys['ArrowLeft']) trench.vx -= accel;
+  if (keys['ArrowRight']) trench.vx += accel;
+  if (keys['ArrowUp']) trench.y -= 3.1;
+  if (keys['ArrowDown']) trench.y += 3.1;
+  trench.vx *= 0.86;
+  trench.vx = Math.max(-maxV, Math.min(maxV, trench.vx));
+  trench.x += trench.vx;
+  trench.x = Math.max(-TRENCH_HALF + 18, Math.min(TRENCH_HALF - 18, trench.x));
+  trench.y = Math.max(-TRENCH_DEPTH + 30, Math.min(TRENCH_DEPTH - 14, trench.y));
+  if (trench.invuln > 0) trench.invuln--;
+  if (trench.hitFlash > 0) trench.hitFlash--;
+  if (trench.cooldown > 0) trench.cooldown--;
+
+  // disparo del jugador (hacia adelante, alejándose de la cámara)
+  if (keys[' '] && trench.cooldown === 0) {
+    trench.cooldown = 9;
+    trench.myShots.push({ x: trench.x - 16, y: trench.y, z: 200, spread: -0.03 });
+    trench.myShots.push({ x: trench.x + 16, y: trench.y, z: 200, spread: 0.03 });
+    sfxShoot();
+  }
+
+  drawTrenchWalls();
+
+  // obstáculos ordenados de lejos a cerca
+  const visible = trench.obstacles
+    .map(o => ({ o, rz: o.z - trench.z }))
+    .filter(v => v.rz > -60 && v.rz < 1900 && !v.o.dead)
+    .sort((a, b) => b.rz - a.rz);
+
+  visible.forEach(({ o, rz }) => {
+    if (o.flash > 0) o.flash--;
+    drawTrenchObstacle(o, Math.max(rz, 12));
+
+    // torretas disparan cuando están a media distancia
+    if (o.type === 'turret' && rz > 120 && rz < 1200) {
+      o.cooldown--;
+      if (o.cooldown <= 0) {
+        o.cooldown = 85 + Math.floor(Math.random() * 60);
+        trench.shots.push({
+          x: o.x, y: o.y, z: rz,
+          vx: (trench.x - o.x) * 0.0022,
+          vy: (trench.y - o.y) * 0.0022
+        });
+        sfxTurret();
+      }
+    }
+
+    // colisión con el jugador al cruzar el plano de la nave (z≈190)
+    if (rz < 205 && rz > 150 && !o.hitDone) {
+      const dx = Math.abs(trench.x - o.x), dy = Math.abs(trench.y - o.y);
+      if (o.type === 'port') {
+        o.hitDone = true;
+        if (dx < o.w/2 + 6 && dy < o.h/2 + 6) endTrenchRun(true);
+        else endTrenchRun(false);
+      } else if (dx < o.w/2 + 10 && dy < o.h/2 + 10) {
+        o.hitDone = true;
+        trenchHit();
+      }
+    }
+  });
+
+  // disparos de torreta acercándose
+  trench.shots.forEach(s => {
+    s.z -= trench.speed * 2.1;
+    s.x += s.vx * trench.speed;
+    s.y += s.vy * trench.speed;
+    if (s.z > 12) {
+      const p = proj(s.x, s.y, s.z);
+      const r = Math.max(1.2, 5 * (FOV / Math.max(s.z, 1)) * 0.5);
+      ctx.fillStyle = RED;
+      ctx.shadowColor = RED;
+      ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI*2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    if (s.z < 205 && s.z > 150 && !s.hitDone) {
+      if (Math.abs(s.x - trench.x) < 16 && Math.abs(s.y - trench.y) < 14) {
+        s.hitDone = true;
+        trenchHit();
+      }
+    }
+  });
+  trench.shots = trench.shots.filter(s => s.z > 10 && !s.hitDone);
+
+  // balas del jugador: viajan hacia adelante, convergiendo al centro
+  trench.myShots.forEach(s => {
+    s.z += 26;
+    s.x -= s.spread * 18;
+    const rzAbs = s.z;
+    // impacto contra destructibles
+    trench.obstacles.forEach(o => {
+      if (o.dead || o.hitDone) return;
+      if (o.type !== 'turret' && o.type !== 'panel') return;
+      const orz = o.z - trench.z;
+      if (Math.abs(orz - rzAbs) > 45) return;
+      if (Math.abs(s.x - o.x) < o.w/2 + 6 && Math.abs(s.y - o.y) < o.h/2 + 6) {
+        s.spent = true;
+        o.hp--;
+        o.flash = 6;
+        const p = proj(o.x, o.y, Math.max(orz, 12));
+        spawnParticles(p.x, p.y, o.type === 'turret' ? '#f84' : '#6cf', 5);
+        if (o.hp <= 0) {
+          o.dead = true;
+          trench.destroyed++;
+          score += o.type === 'turret' ? 150 : 200;
+          spawnParticles(p.x, p.y, YELLOW, 14);
+          spawnParticles(p.x, p.y, '#f44', 10);
+          sfxEnemyDeath();
+          addShake(3);
+        } else {
+          sfxEnemyHit();
+        }
+      }
+    });
+    if (s.spent || s.z > 2000) return;
+    const p = proj(s.x, s.y, s.z);
+    const r = Math.max(0.8, 4 * (FOV / Math.max(s.z, 1)) * 0.5);
+    ctx.fillStyle = GREEN;
+    ctx.shadowColor = GREEN;
+    ctx.shadowBlur = 7;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0;
+  });
+  trench.myShots = trench.myShots.filter(s => !s.spent && s.z < 2000);
+
+  drawTrenchShip();
+
+  // partículas
+  particles.forEach(p => {
+    p.x += p.vx; p.y += p.vy; p.life -= 0.05;
+    ctx.globalAlpha = Math.max(p.life, 0);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI*2); ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  particles = particles.filter(p => p.life > 0);
+
+  // flash rojo al recibir daño
+  if (trench.hitFlash > 0) {
+    ctx.fillStyle = `rgba(255,40,40,${(trench.hitFlash/12) * 0.35})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // HUD in-canvas
+  const pct = Math.min(100, Math.floor((trench.z / TRENCH_LEN) * 100));
+  ctx.fillStyle = '#233';
+  ctx.fillRect(20, H - 18, W - 40, 6);
+  ctx.fillStyle = YELLOW;
+  ctx.fillRect(20, H - 18, (W - 40) * (pct/100), 6);
+  ctx.fillStyle = '#4af';
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(pct < 92 ? 'MANTÉN EL RUMBO' : '⚠ PUERTO DE ESCAPE AL FRENTE', W/2, H - 24);
+  ctx.textAlign = 'left';
+
+  ctx.restore();
+  updateTrenchHUD();
+  requestAnimationFrame(trenchLoop);
+}
+
 function gameOver() {
   gameState = 'over';
+  canvas.classList.remove('playing');
   let isRecord = false;
   if (score > highScore) {
     highScore = score;
@@ -897,6 +1617,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'p' || e.key === 'Escape') { togglePause(); return; }
   if (keys !== undefined) keys[e.key] = true;
   if (e.key === ' ') e.preventDefault();
+  if (gameState === 'trench' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) e.preventDefault();
 });
 document.addEventListener('keyup', e => { if (keys !== undefined) keys[e.key] = false; });
 
@@ -956,15 +1677,24 @@ function setupCanvasDrag() {
     return (clientX - rect.left) * scaleX;
   }
   function onMove(e) {
-    if (!dragging || gameState !== 'playing' || !player) return;
+    if (!dragging) return;
     e.preventDefault();
     const touch = e.touches ? e.touches[0] : e;
     if (!touch) return;
+    if (gameState === 'trench' && trench) {
+      const rect = canvas.getBoundingClientRect();
+      const cx = (touch.clientX - rect.left) * (canvas.width / rect.width);
+      const cy = (touch.clientY - rect.top) * (canvas.height / rect.height);
+      trench.x = Math.max(-TRENCH_HALF + 18, Math.min(TRENCH_HALF - 18, (cx - W/2) * 0.62));
+      trench.y = Math.max(-TRENCH_DEPTH + 30, Math.min(TRENCH_DEPTH - 14, (cy - HORIZON) * 0.62));
+      return;
+    }
+    if (gameState !== 'playing' || !player) return;
     const x = getCanvasX(touch.clientX);
     player.x = Math.min(Math.max(x, player.w/2), W - player.w/2);
   }
   function onStart(e) {
-    if (gameState !== 'playing') return;
+    if (gameState !== 'playing' && gameState !== 'trench') return;
     dragging = true;
     onMove(e);
   }
@@ -978,8 +1708,10 @@ function setupCanvasDrag() {
 setupTouchControls();
 setupCanvasDrag();
 
-initStars();
+initMenuScene();
 renderShipCards();
+updateSecretUI();
+menuLoop();
 document.getElementById('muteBtn').textContent = muted ? '🔇' : '🔊';
 document.getElementById('highScoreVal').textContent = highScore;
 </script>
